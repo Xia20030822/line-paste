@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">鹊可の梗力收购工具</string>
+    <string name="ime_label">鹊可の梗力收购键盘</string>
+    <string name="acc_label">鹊可の自动发送助手</string>
+    <string name="acc_desc">用于在游戏里按你校准的位置自动依次点按：输入框 → 粘贴 → 发送按钮。只执行点击动作，不读取、不上传你的屏幕内容或输入内容。</string>
+</resources>
