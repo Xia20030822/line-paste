@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.linepaste.android"
-    android:versionCode="3"
-    android:versionName="1.2.0">
+    android:versionCode="4"
+    android:versionName="1.3.0">
 
     <!-- 悬浮窗/校准准星显示在其他应用上层；前台服务用于让悬浮窗常驻；通知用于前台服务提示。无网络权限。 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />

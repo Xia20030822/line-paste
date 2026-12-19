@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bt = "C:\Android\Sdk\build-tools\36.0.0"
 $androidJar = "C:\Android\Sdk\platforms\android-34\android.jar"
-$outApk = Join-Path (Split-Path -Parent $root) "Qiaoke-Gengli-Shougou-v1.2.0.apk"
+$outApk = Join-Path $root "release\鹊可の梗力收购工具-v1.3.0.apk"
+New-Item -ItemType Directory -Force -Path (Join-Path $root "release") | Out-Null
 Set-Location $root
 
 Remove-Item -Recurse -Force build -ErrorAction SilentlyContinue
@@ -12,7 +13,7 @@ New-Item -ItemType Directory -Force -Path build\classes, build\dex, build\gen | 
 & "$bt\aapt2.exe" compile --dir res -o build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 & "$bt\aapt2.exe" link -o build\base.apk -I $androidJar --manifest AndroidManifest.xml `
-  --min-sdk-version 23 --target-sdk-version 34 --version-code 3 --version-name 1.2.0 `
+  --min-sdk-version 23 --target-sdk-version 34 --version-code 4 --version-name 1.3.0 `
   --java build\gen build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 

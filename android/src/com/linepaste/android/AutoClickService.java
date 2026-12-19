@@ -7,6 +7,7 @@ import android.graphics.Path;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.InputMethodManager;
 
 import java.util.List;
 
@@ -70,6 +71,62 @@ public class AutoClickService extends AccessibilityService {
             GestureDescription.Builder builder = new GestureDescription.Builder();
             builder.addStroke(stroke);
             return dispatchGesture(builder.build(), null, null);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Whether the soft keyboard / IME window is currently on screen. */
+    boolean isImeShowing() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && imm.isAcceptingText()) return true;
+        } catch (Exception ignored) {
+        }
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w != null && w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** Whether some window currently has a focused editable field that accepts pasting. */
+    boolean hasEditableFocus() {
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r == null) continue;
+                    AccessibilityNodeInfo f = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                    if (f == null) continue;
+                    if (f.isEditable()) return true;
+                    if ((f.getActions() & AccessibilityNodeInfo.ACTION_PASTE) != 0) return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * True when the game currently lets us type (input box clickable / keyboard shown / editable
+     * field focused). In "非发言环节" the game ignores taps on the input box, so both are false.
+     */
+    boolean canInput() {
+        return isImeShowing() || hasEditableFocus();
+    }
+
+    /** Press BACK to dismiss an already-open soft keyboard. */
+    boolean hideIme() {
+        try {
+            return performGlobalAction(GLOBAL_ACTION_BACK);
         } catch (Exception e) {
             return false;
         }

@@ -9,11 +9,14 @@ import android.widget.Toast;
 
 /**
  * Auto mode: for each queued line → put it on the clipboard → tap the calibrated input box →
- * paste (accessibility ACTION_PASTE; fallback: long-press + click the visible "粘贴" item) →
- * tap the calibrated send button → wait the configured send interval → next line.
+ * wait for the keyboard/editable input to appear (if it does not appear the game is in a
+ * "非发言环节" state: wait and retry until speaking is allowed again) → paste (accessibility
+ * ACTION_PASTE; fallback: long-press + click the visible "粘贴" item) → tap the calibrated send
+ * button → wait the configured send interval → next line.
  */
 final class AutoEngine {
     static boolean running = false;
+    static boolean waitingTurn = false; // true while waiting for the input box to become clickable again
     static Runnable listener;        // set by FloatingService to refresh its panel
     static String lastMessage = "";  // for UI status
 
@@ -29,9 +32,14 @@ final class AutoEngine {
     static final int MIN_INTERVAL = 1000;
     static final int MAX_INTERVAL = 600000;
     static final int PASTE_TO_SEND_MS = 350;
+    /** When the game says "非发言环节", how often to probe the input box again. */
+    static final int TURN_RETRY_MS = 3000;
+    /** Wait after pressing BACK to close a keyboard that was already open. */
+    private static final int IME_CLOSE_WAIT_MS = 550;
 
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static Context app;
+    private static int imeKick = 0;
 
     private AutoEngine() {}
 
@@ -63,6 +71,26 @@ final class AutoEngine {
         if (l != null) l.run();
     }
 
+    private static void clearCallbacks() {
+        handler.removeCallbacks(step);
+        handler.removeCallbacks(afterInputTap);
+        handler.removeCallbacks(clickPasteMenu);
+        handler.removeCallbacks(afterPaste);
+        handler.removeCallbacks(retryTurn);
+    }
+
+    private static boolean writeClip(String line) {
+        try {
+            Context c = app;
+            ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return false;
+            cm.setPrimaryClip(ClipData.newPlainText("梗力收购", line));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static void start(Context c) {
         app = c.getApplicationContext();
         if (running) return;
@@ -87,22 +115,19 @@ final class AutoEngine {
         }
         if (QueueStore.index(app) >= lines.length) QueueStore.reset(app);
         running = true;
+        waitingTurn = false;
+        imeKick = 0;
         lastMessage = "自动发送中…";
         notifyListener();
-        handler.removeCallbacks(step);
-        handler.removeCallbacks(afterInputTap);
-        handler.removeCallbacks(clickPasteMenu);
-        handler.removeCallbacks(afterPaste);
+        clearCallbacks();
         handler.postDelayed(step, 250);
     }
 
     static void stop(String msg) {
         boolean was = running;
         running = false;
-        handler.removeCallbacks(step);
-        handler.removeCallbacks(afterInputTap);
-        handler.removeCallbacks(clickPasteMenu);
-        handler.removeCallbacks(afterPaste);
+        waitingTurn = false;
+        clearCallbacks();
         if (msg != null) {
             lastMessage = msg;
             toast(msg);
@@ -113,7 +138,8 @@ final class AutoEngine {
     private static final Runnable step = new Runnable() {
         public void run() {
             if (!running) return;
-            if (!AutoClickService.isReady()) {
+            AutoClickService svc = AutoClickService.get();
+            if (svc == null || !AutoClickService.isReady()) {
                 stop("无障碍服务已断开，自动发送已停止");
                 return;
             }
@@ -124,15 +150,18 @@ final class AutoEngine {
                 stop("全部 " + lines.length + " 条已自动发送完成");
                 return;
             }
-            String line = lines[idx];
-            try {
-                ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm == null) {
-                    stop("系统剪贴板不可用");
-                    return;
-                }
-                cm.setPrimaryClip(ClipData.newPlainText("梗力收购", line));
-            } catch (Exception e) {
+            // A keyboard left open from before (or by a previous step) confuses the tap->input->paste
+            // flow and breaks the first lines. Press BACK once or twice to close it, then start clean.
+            if (svc.isImeShowing() && imeKick < 2) {
+                imeKick++;
+                lastMessage = "第 " + (idx + 1) + " 条：先收起已弹出的键盘";
+                notifyListener();
+                svc.hideIme();
+                handler.postDelayed(step, IME_CLOSE_WAIT_MS);
+                return;
+            }
+            imeKick = 0;
+            if (!writeClip(lines[idx])) {
                 stop("写入剪贴板失败");
                 return;
             }
@@ -140,8 +169,7 @@ final class AutoEngine {
             int y = QueueStore.getInt(c, K_Y, -1);
             lastMessage = "第 " + (idx + 1) + " 条：点输入框";
             notifyListener();
-            AutoClickService svc = AutoClickService.get();
-            if (svc == null || !svc.tap(x, y)) {
+            if (!svc.tap(x, y)) {
                 stop("手势点击失败，请重试");
                 return;
             }
@@ -153,10 +181,23 @@ final class AutoEngine {
         public void run() {
             if (!running) return;
             AutoClickService svc = AutoClickService.get();
-            if (svc == null) {
+            if (svc == null || !AutoClickService.isReady()) {
                 stop("无障碍服务已断开，自动发送已停止");
                 return;
             }
+            if (!svc.canInput()) {
+                // The game blocks the input box right now ("非发言环节" / someone else is speaking /
+                // before free speech). Keep the current line, do not advance, and keep probing.
+                waitingTurn = true;
+                int idx = QueueStore.index(app);
+                String[] lines = QueueStore.lines(app);
+                lastMessage = "第 " + (idx + 1) + "/" + lines.length + " 条：等待可发言（非发言环节）…";
+                notifyListener();
+                handler.removeCallbacks(retryTurn);
+                handler.postDelayed(retryTurn, TURN_RETRY_MS);
+                return;
+            }
+            waitingTurn = false;
             if (svc.pasteFocused()) {
                 handler.postDelayed(afterPaste, PASTE_TO_SEND_MS);
                 return;
@@ -169,11 +210,47 @@ final class AutoEngine {
         }
     };
 
+    /** Called periodically while waiting for the turn/free-speech phase to open the input box. */
+    private static final Runnable retryTurn = new Runnable() {
+        public void run() {
+            if (!running) return;
+            AutoClickService svc = AutoClickService.get();
+            if (svc == null || !AutoClickService.isReady()) {
+                stop("无障碍服务已断开，自动发送已停止");
+                return;
+            }
+            Context c = app;
+            String[] lines = QueueStore.lines(c);
+            int idx = QueueStore.index(c);
+            if (idx >= lines.length) {
+                stop("全部 " + lines.length + " 条已自动发送完成");
+                return;
+            }
+            // Re-write the clipboard in case something else overwrote it during the wait.
+            if (!writeClip(lines[idx])) {
+                stop("写入剪贴板失败");
+                return;
+            }
+            if (svc.canInput()) {
+                // Input is available now (e.g. free speech started): paste straight away.
+                waitingTurn = false;
+                afterInputTap.run();
+                return;
+            }
+            int x = QueueStore.getInt(c, K_X, -1);
+            int y = QueueStore.getInt(c, K_Y, -1);
+            lastMessage = "第 " + (idx + 1) + "/" + lines.length + " 条：等待可发言（非发言环节）…";
+            notifyListener();
+            svc.tap(x, y);
+            handler.postDelayed(afterInputTap, inputWait(c));
+        }
+    };
+
     private static final Runnable clickPasteMenu = new Runnable() {
         public void run() {
             if (!running) return;
             AutoClickService svc = AutoClickService.get();
-            if (svc == null) {
+            if (svc == null || !AutoClickService.isReady()) {
                 stop("无障碍服务已断开，自动发送已停止");
                 return;
             }
@@ -189,7 +266,7 @@ final class AutoEngine {
         public void run() {
             if (!running) return;
             AutoClickService svc = AutoClickService.get();
-            if (svc == null) {
+            if (svc == null || !AutoClickService.isReady()) {
                 stop("无障碍服务已断开，自动发送已停止");
                 return;
             }
@@ -200,6 +277,7 @@ final class AutoEngine {
             int idx = QueueStore.index(app);
             String[] lines = QueueStore.lines(app);
             lastMessage = "已发送 " + idx + " / " + lines.length + " 条";
+            waitingTurn = false;
             notifyListener();
             int wait = interval(app) - inputWait(app) - PASTE_TO_SEND_MS;
             if (wait < 300) wait = 300;

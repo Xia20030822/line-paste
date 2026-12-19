@@ -430,7 +430,10 @@ public class FloatingService extends Service {
         int idx = QueueStore.index(this);
         int n = lines.length;
         if (bubbleView != null) {
-            if (AutoEngine.running) bubbleView.setText("自动 " + Math.min(idx + 1, Math.max(n, 1)) + "/" + n);
+            if (AutoEngine.running) {
+                String tag = AutoEngine.waitingTurn ? "等待 " : "自动 ";
+                bubbleView.setText(tag + Math.min(idx + 1, Math.max(n, 1)) + "/" + n);
+            }
             else if (n == 0) bubbleView.setText("粘 0/0");
             else if (idx >= n) bubbleView.setText("粘 ✓");
             else bubbleView.setText("粘 " + (idx + 1) + "/" + n);
